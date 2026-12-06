@@ -1,0 +1,62 @@
+name: VisualCI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the API
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/index.html
+          go tool mage build
+      - uses: ./.github/actions/setup-frontend
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          pnpm build
+          sed -i 's/<head>/<head><script>window.TESTING=true;<\/script>/' dist/index.html
+      - name: Install Chromium
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 0
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Take the screenshots
+        working-directory: frontend
+        env:
+          VIKUNJA_SERVICE_TESTINGTOKEN: averyLongSecretToSe33dtheDB
+          VIKUNJA_DATABASE_PATH: memory
+          VIKUNJA_DATABASE_TYPE: sqlite
+          VIKUNJA_MAILER_ENABLED: 0
+          VIKUNJA_RATELIMIT_NOAUTHLIMIT: 1000
+          VIKUNJA_CORS_ENABLE: 1
+          VIKUNJA_SERVICE_PUBLICURL: http://127.0.0.1:3456
+          VIKUNJA_AUTH_OPENID_ENABLED: 0
+          API_URL: http://127.0.0.1:3456/api/v1
+          VISUALCI_OUT: visualci-out
+        run: |
+          api_root=$(mktemp -d)
+          mkdir -p "$api_root/files"
+          VIKUNJA_SERVICE_ROOTPATH="$api_root" VIKUNJA_FILES_BASEPATH="$api_root/files" ../vikunja > /tmp/vikunja-api.log 2>&1 &
+          pnpm run preview &
+          pnpx wait-on http-get://127.0.0.1:4173 http-get://127.0.0.1:3456/api/v1/info --timeout 60000
+          pnpm exec playwright test -c playwright.visualci.config.ts
+      - uses: DocSpring/visualci/clients/github-action@v0.2.32
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: frontend/visualci-out

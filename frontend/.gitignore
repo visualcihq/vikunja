@@ -44,3 +44,6 @@ test-results/
 package-lock.json
 # Sentry Config File
 .env.sentry-build-plugin
+
+# VisualCI screenshots
+visualci-out
